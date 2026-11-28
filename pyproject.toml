@@ -1,0 +1,24 @@
+[project]
+name = "ai-company-brochure-generator"
+version = "0.1.0"
+description = "Turns a company website into a professional brochure using open-source or OpenAI models."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "requests",
+    "beautifulsoup4",
+    "openai",
+    "python-dotenv",
+    "tiktoken",
+    "gradio",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "ipykernel", "jupyterlab"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/brochure"]
