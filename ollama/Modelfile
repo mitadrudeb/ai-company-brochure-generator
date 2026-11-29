@@ -1,0 +1,5 @@
+# Model variant for this project: llama3.2:3b with an 8k context window.
+# Ollama's OpenAI-compatible endpoint cannot change num_ctx per request,
+# so the larger window is built into the model itself.
+FROM llama3.2:3b
+PARAMETER num_ctx 8192
