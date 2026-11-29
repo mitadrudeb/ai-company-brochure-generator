@@ -136,3 +136,17 @@ def test_fetch_page_rejects_non_html(monkeypatch):
     page = fetch_page(BASE_URL)
     assert not page.ok
     assert "Not an HTML page" in page.error
+
+def test_tracking_parameters_are_removed_and_duplicates_merged():
+    links = scraper.clean_links(
+        BASE_URL,
+        [
+            ("/product/mug", "Mug"),
+            ("/product/mug?a_oID=winter&utm_source=email", "Mug again"),
+            ("/search?q=tools&ocid=abc", "Search"),
+        ],
+    )
+    assert [link.url for link in links] == [
+        "https://www.acme-tools.com/product/mug",
+        "https://www.acme-tools.com/search?q=tools",
+    ]

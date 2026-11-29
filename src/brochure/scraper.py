@@ -9,8 +9,7 @@ Each link keeps its visible text next to its address, because a label like
 """
 
 from dataclasses import dataclass, field
-from urllib.parse import urldefrag, urljoin, urlparse
-
+from urllib.parse import parse_qsl, urldefrag, urlencode, urljoin, urlparse, urlunparse
 import requests
 from bs4 import BeautifulSoup
 
@@ -25,7 +24,8 @@ NOISE_TAGS = ["script", "style", "noscript", "svg", "img", "input", "nav"]
 
 SKIP_PREFIXES = ("mailto:", "tel:", "javascript:", "#")
 SKIP_EXTENSIONS = (".pdf", ".jpg", ".jpeg", ".png", ".gif", ".svg", ".zip", ".mp4")
-
+# Query parameters that only track where a visitor came from (lowercase names).
+TRACKING_PARAMS = {"ocid", "icid", "gclid", "fbclid", "msclkid", "a_oid"}
 
 @dataclass
 class Link:
@@ -72,6 +72,16 @@ def _link_text(tag) -> str:
     text = " ".join(text.split())  # collapse extra spaces and line breaks
     return text[:MAX_LINK_TEXT_LENGTH]
 
+def _strip_tracking(url: str) -> str:
+    """Remove tracking parameters (utm_*, ocid, ...) so one page is not listed twice."""
+    parts = urlparse(url)
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not key.lower().startswith("utm_") and key.lower() not in TRACKING_PARAMS
+    ]
+    return urlunparse(parts._replace(query=urlencode(kept)))
+
 
 def clean_links(base_url: str, raw_links: list[tuple[str, str]]) -> list[Link]:
     """Turn (href, text) pairs into unique, full, internal Link objects."""
@@ -83,6 +93,7 @@ def clean_links(base_url: str, raw_links: list[tuple[str, str]]) -> list[Link]:
             continue
 
         full_url, _fragment = urldefrag(urljoin(base_url, href))
+        full_url = _strip_tracking(full_url)
 
         if not full_url.startswith(("http://", "https://")):
             continue
