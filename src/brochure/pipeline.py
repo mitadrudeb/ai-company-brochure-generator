@@ -1,17 +1,21 @@
 """The end-to-end flow: pick the relevant links, build a token-budgeted
 context and generate the Markdown brochure.
 
-So far this file only contains the link selection step.
+So far this file contains link selection and context building.
 """
 
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from functools import lru_cache
 from urllib.parse import urlparse
+
+import tiktoken
 
 from brochure.llm_client import LLMError
 from brochure.prompts import build_link_selection_messages
-from brochure.scraper import Link, Page
+from brochure.scraper import Link, Page, fetch_page
 
 MAX_CANDIDATE_LINKS = 40  # how many links the LLM may see
 MAX_SELECTED_LINKS = 5    # how many pages we will fetch in total
@@ -182,4 +186,140 @@ def select_links(page: Page, client) -> LinkSelection:
         links=keyword_select(candidates), method="keywords",
         error="The model returned no usable links.",
         attempts=MAX_LLM_ATTEMPTS, raw_answer=answer,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Context building
+# ---------------------------------------------------------------------------
+
+CONTEXT_TOKEN_BUDGET = 5000  # page text that fits an 8k local model with room for prompt and answer
+PAGE_HEADER_TOKENS = 30      # rough cost of the "## Page: ..." header for each page
+MIN_LINE_CHARS = 3  # shorter lines ("01", "us") are slider labels or menu codes, not content
+
+@lru_cache(maxsize=1)
+def _encoding():
+    return tiktoken.get_encoding("o200k_base")
+
+
+def count_tokens(text: str) -> int:
+    """Estimate the number of tokens. Exact for recent OpenAI models, only close for Llama."""
+    return len(_encoding().encode(text))
+
+
+@dataclass
+class PageInContext:
+    """How one page ended up in the context."""
+
+    url: str
+    title: str
+    tokens: int
+    truncated: bool
+
+
+@dataclass
+class BrochureContext:
+    """The text sent to the model, plus a report on what went into it."""
+
+    text: str
+    tokens: int
+    pages: list[PageInContext] = field(default_factory=list)
+    failed: list[tuple[str, str]] = field(default_factory=list)   # (url, error): download failed
+    skipped: list[tuple[str, str]] = field(default_factory=list)  # (url, reason): downloaded, not used
+
+
+def fetch_selected_pages(
+    links: list[Link], fetch: Callable[[str], Page] = fetch_page
+) -> tuple[list[Page], list[tuple[str, str]]]:
+    """Download the chosen pages. Failed pages are reported, not raised."""
+    pages, failed = [], []
+    for link in links:
+        page = fetch(link.url)
+        if page.ok:
+            pages.append(page)
+        else:
+            failed.append((link.url, page.error))
+    return pages, failed
+
+
+def remove_repeated_lines(pages: list[Page]) -> list[list[str]]:
+    """Return each page's lines without lines already seen earlier.
+
+    Earlier pages win, so the homepage keeps its lines and later pages lose
+    repeated menus, footers and banners.
+    """
+    seen: set[str] = set()
+    result = []
+    for page in pages:
+        kept = []
+        for line in page.text.splitlines():
+            line = line.strip()
+            key = line.lower()
+            if len(key) < MIN_LINE_CHARS or key in seen:
+                continue
+            seen.add(key)
+            kept.append(line)
+        result.append(kept)
+    return result
+
+
+def _allocate(sizes: list[int], budget: int) -> list[int]:
+    """Share the budget: small pages take what they need, big pages split the rest."""
+    allowances = [0] * len(sizes)
+    remaining = budget
+    smallest_first = sorted(range(len(sizes)), key=lambda i: sizes[i])
+    for position, i in enumerate(smallest_first):
+        fair_share = remaining // (len(sizes) - position)
+        allowances[i] = min(sizes[i], fair_share)
+        remaining -= allowances[i]
+    return allowances
+
+
+def _fit_lines(lines: list[str], max_tokens: int,
+               count: Callable[[str], int]) -> tuple[list[str], int]:
+    """Keep whole lines from the start until the token allowance is used."""
+    kept, used = [], 0
+    for line in lines:
+        cost = count(line) + 1  # +1 for the line break
+        if used + cost > max_tokens:
+            break
+        kept.append(line)
+        used += cost
+    return kept, used
+
+
+def build_context(
+    homepage: Page,
+    pages: list[Page],
+    failed: list[tuple[str, str]] | None = None,
+    budget: int = CONTEXT_TOKEN_BUDGET,
+    count: Callable[[str], int] = count_tokens,
+) -> BrochureContext:
+    """Combine the homepage and the chosen pages into one text within the budget."""
+    all_pages = [homepage] + pages
+    line_lists = remove_repeated_lines(all_pages)
+    sizes = [sum(count(line) + 1 for line in lines) for lines in line_lists]
+
+    text_budget = max(budget - PAGE_HEADER_TOKENS * len(all_pages), 0)
+    allowances = _allocate(sizes, text_budget)
+
+    sections, report, skipped = [], [], []
+    for page, lines, size, allowance in zip(all_pages, line_lists, sizes, allowances):
+        if not page.text.strip():
+            skipped.append((page.url, "Empty page (probably built with JavaScript, or blocked)"))
+            continue
+        if not lines:
+            skipped.append((page.url, "No new text (every line already seen on earlier pages)"))
+            continue
+        kept, used = _fit_lines(lines, allowance, count)
+        if not kept:
+            skipped.append((page.url, "No token budget left"))
+            continue
+        sections.append(f"## Page: {page.title}\nURL: {page.url}\n\n" + "\n".join(kept))
+        report.append(PageInContext(page.url, page.title, used, truncated=used < size))
+
+    text = "\n\n".join(sections)
+    return BrochureContext(
+        text=text, tokens=count(text), pages=report,
+        failed=list(failed or []), skipped=skipped,
     )
