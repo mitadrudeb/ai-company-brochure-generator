@@ -4,3 +4,4 @@ __pycache__/
 .ipynb_checkpoints/
 *.pyc
 .claude/settings.local.json
+examples/*_context.md
