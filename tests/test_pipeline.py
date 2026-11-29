@@ -27,7 +27,7 @@ CAREERS = Link("Careers", "https://careers.acme-tools.com/jobs")
 BLOG = Link("Spring news", "https://www.acme-tools.com/2026/03/spring-news/")
 CANDIDATES = [ABOUT, PRODUCTS, CAREERS, BLOG]
 
-GOOD_ANSWER = '{"links": ["https://www.acme-tools.com/about/"]}'
+GOOD_ANSWER = json.dumps({"links": [ABOUT.url, PRODUCTS.url, CAREERS.url]})
 BAD_ANSWER = '{"links": ["https://www.acme-tools.com/made-up"]}'
 
 
@@ -100,7 +100,7 @@ def test_select_links_uses_the_llm_answer():
     client = FakeLLMClient(answers=[GOOD_ANSWER])
     result = select_links(make_page(CANDIDATES), client)
     assert result.method == "llm"
-    assert result.links == [ABOUT]
+    assert result.links == [ABOUT, PRODUCTS, CAREERS]
     assert result.attempts == 1
     assert client.calls[0]["json_mode"] is True
 
@@ -110,7 +110,7 @@ def test_select_links_retries_once_after_an_unusable_answer():
     result = select_links(make_page(CANDIDATES), client)
     assert result.method == "llm"
     assert result.attempts == 2
-    assert result.links == [ABOUT]
+    assert result.links == [ABOUT, PRODUCTS, CAREERS]
 
 
 def test_select_links_falls_back_after_two_unusable_answers():
@@ -138,3 +138,21 @@ def test_select_links_without_candidates_skips_the_model():
     assert result.method == "none"
     assert result.links == []
     assert client.calls == []
+
+def test_prepare_candidates_drops_buttons_and_promotions():
+    useful_button = Link("Learn more", "https://www.acme-tools.com/about/")
+    page = make_page([
+        Link("Learn more", "https://www.acme-tools.com/new-hammer/"),
+        Link("Shop 15% Off", "https://www.acme-tools.com/product/box"),
+        Link("Black Friday Sale", "https://www.acme-tools.com/friday"),
+        useful_button,  # a button, but the URL says "about", so it stays
+        PRODUCTS,
+    ])
+    assert prepare_candidates(page) == [useful_button, PRODUCTS]
+
+
+def test_select_links_tops_up_when_the_model_chooses_too_few():
+    one_link = json.dumps({"links": [CAREERS.url]})
+    result = select_links(make_page(CANDIDATES), FakeLLMClient(answers=[one_link]))
+    assert result.method == "llm+keywords"
+    assert result.links == [CAREERS, ABOUT, PRODUCTS]

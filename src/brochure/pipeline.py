@@ -15,6 +15,7 @@ from brochure.scraper import Link, Page
 
 MAX_CANDIDATE_LINKS = 40  # how many links the LLM may see
 MAX_SELECTED_LINKS = 5    # how many pages we will fetch in total
+MIN_SELECTED_LINKS = 3    # if the model chooses fewer, keyword matches are added
 MAX_LLM_ATTEMPTS = 2      # a small model sometimes gives an unusable answer; one retry is cheap
 
 # Words that suggest a useful page. Earlier groups matter more for a brochure.
@@ -26,13 +27,21 @@ KEYWORD_GROUPS = [
     ("contact",),
 ]
 
+# Link texts that are only buttons. They say nothing about the page behind them.
+GENERIC_LINK_TEXTS = {
+    "learn more", "shop", "shop now", "buy", "buy now", "read more",
+    "see more", "view all", "explore", "get started", "order now",
+}
+# Text that marks a time-limited promotion.
+PROMO_PATTERN = re.compile(r"%\s*off|\bsale\b|black friday|cyber monday", re.IGNORECASE)
+
 
 @dataclass
 class LinkSelection:
     """The chosen links plus how they were chosen."""
 
     links: list[Link]
-    method: str  # "llm", "keywords" or "none"
+    method: str  # "llm", "llm+keywords" (topped up), "keywords" (fallback) or "none"
     error: str | None = None       # why the LLM step was not used, if it failed
     attempts: int = 0              # how many times the model was asked
     raw_answer: str | None = None  # the last model answer, kept for debugging
@@ -56,10 +65,21 @@ def _keyword_rank(link: Link) -> int | None:
     return None
 
 
+def _is_promotion_or_button(link: Link) -> bool:
+    """True for promotion links and for button-only links without a useful URL."""
+    if PROMO_PATTERN.search(link.text):
+        return True
+    is_button = link.text.strip().lower() in GENERIC_LINK_TEXTS
+    return is_button and _keyword_rank(link) is None
+
+
 def prepare_candidates(page: Page) -> list[Link]:
-    """Remove the homepage itself and cap the list, keeping likely links first."""
+    """Clean the link list for the model and cap it, keeping likely links first."""
     home = _normalize(page.url)
-    links = [link for link in page.links if _normalize(link.url) != home]
+    links = [
+        link for link in page.links
+        if _normalize(link.url) != home and not _is_promotion_or_button(link)
+    ]
 
     likely = [link for link in links if _keyword_rank(link) is not None]
     others = [link for link in links if _keyword_rank(link) is None]
@@ -116,6 +136,18 @@ def keyword_select(candidates: list[Link]) -> list[Link]:
     return [link for _rank, _position, link in ranked[:MAX_SELECTED_LINKS]]
 
 
+def _top_up(chosen: list[Link], candidates: list[Link]) -> tuple[list[Link], bool]:
+    """If the model chose very few links, add keyword matches up to the minimum.
+
+    Returns the new list and whether anything was added.
+    """
+    if len(chosen) >= MIN_SELECTED_LINKS:
+        return chosen, False
+    extra = [link for link in keyword_select(candidates) if link not in chosen]
+    topped = (chosen + extra)[:MIN_SELECTED_LINKS]
+    return topped, len(topped) > len(chosen)
+
+
 def select_links(page: Page, client) -> LinkSelection:
     """Choose the most useful internal pages for the brochure."""
     candidates = prepare_candidates(page)
@@ -138,8 +170,12 @@ def select_links(page: Page, client) -> LinkSelection:
 
         chosen = parse_link_selection(answer, candidates)
         if chosen:
+            chosen, topped_up = _top_up(chosen, candidates)
             return LinkSelection(
-                links=chosen, method="llm", attempts=attempt, raw_answer=answer,
+                links=chosen,
+                method="llm+keywords" if topped_up else "llm",
+                attempts=attempt,
+                raw_answer=answer,
             )
 
     return LinkSelection(
@@ -147,4 +183,3 @@ def select_links(page: Page, client) -> LinkSelection:
         error="The model returned no usable links.",
         attempts=MAX_LLM_ATTEMPTS, raw_answer=answer,
     )
-
