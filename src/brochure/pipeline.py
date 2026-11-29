@@ -6,7 +6,7 @@ So far this file contains link selection and context building.
 
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
 from urllib.parse import urlparse
@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 import tiktoken
 
 from brochure.llm_client import LLMError
-from brochure.prompts import build_link_selection_messages
+from brochure.prompts import build_brochure_messages, build_link_selection_messages
 from brochure.scraper import Link, Page, fetch_page
 
 MAX_CANDIDATE_LINKS = 40  # how many links the LLM may see
@@ -323,3 +323,34 @@ def build_context(
         text=text, tokens=count(text), pages=report,
         failed=list(failed or []), skipped=skipped,
     )
+
+
+# ---------------------------------------------------------------------------
+# Brochure generation
+# ---------------------------------------------------------------------------
+
+# Title parts that are not a company name, like "Home" in "Home - Edward Donner".
+GENERIC_TITLE_PARTS = {"home", "homepage", "welcome", "official site", "official website"}
+
+
+def guess_company_name(page: Page) -> str:
+    """Guess the company name from the page title, or from the domain as a last resort."""
+    parts = re.split(r"\s+[|\-–—:]\s+", page.title or "")
+    for part in parts:
+        part = part.strip()
+        if part and part.lower() not in GENERIC_TITLE_PARTS and part != "No title found":
+            return part
+    host = (urlparse(page.url).hostname or "").removeprefix("www.")
+    return host.split(".")[0].title() or "The company"
+
+
+def estimate_prompt_tokens(messages: list[dict], count: Callable[[str], int] = count_tokens) -> int:
+    """Rough size of a prompt, to check it fits the model's context window."""
+    return sum(count(message["content"]) for message in messages)
+
+
+def stream_brochure(context: BrochureContext, client, company_name: str,
+                    audience: str = "professional") -> Iterator[str]:
+    """Generate the brochure and yield it piece by piece."""
+    messages = build_brochure_messages(company_name, context.text, audience)
+    yield from client.stream(messages)
