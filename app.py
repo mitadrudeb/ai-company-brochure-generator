@@ -35,19 +35,51 @@ PROVIDER_LABELS = {
 if not ON_SPACES:
     PROVIDER_LABELS["Ollama (local, slow on CPU)"] = "ollama"
 
+DEFAULT_MODELS = {
+    "openai": os.getenv("OPENAI_MODEL") or "not set",
+    "hf": os.getenv("HF_MODEL") or "not set",
+    "ollama": os.getenv("OLLAMA_MODEL") or "not set",
+}
+
 KEY_NOTE = """\
 **About keys:** your key is used only for this request. It is not stored or logged.
 OpenAI needs an API key. Hugging Face needs a token with the *Inference Providers*
 permission and credits on your account (hosted models are a paid service).
 """
 
+LOCAL_MODELS_NOTE = """\
+**Run an open-source model on your own PC (with Ollama):**
+1. Download a model from Hugging Face (GGUF format only):
+   `ollama pull hf.co/{username}/{repository}`
+2. For long prompts, create a version with an 8k context window
+   (see `ollama/Modelfile` and the README).
+3. Choose **Ollama** above and enter the model name in *Advanced*.
+"""
 
-def make_client(provider: str, api_key: str) -> LLMClient:
+SPACES_MODELS_NOTE = """\
+**Prefer free, private, open-source models?** You can run this app on your own PC
+with Ollama and any GGUF model from Hugging Face. See the README for the steps.
+"""
+
+MODEL_NOTE = "\n".join(
+    ["Leave empty to use the default. Current defaults:"]
+    + [f"- {label}: `{DEFAULT_MODELS[key]}`" for label, key in PROVIDER_LABELS.items()]
+)
+
+
+def clean_key(api_key: str) -> str | None:
+    """Remove spaces and quotes that often come along when a key is copied."""
+    key = (api_key or "").strip().strip("\"'").strip()
+    return key or None
+
+
+def make_client(provider: str, api_key: str, model: str) -> LLMClient:
     """Create the client. On Spaces, a key from the visitor is required."""
-    api_key = (api_key or "").strip() or None
-    if ON_SPACES and provider != "ollama" and not api_key:
+    key = clean_key(api_key)
+    model = (model or "").strip() or None
+    if ON_SPACES and provider != "ollama" and not key:
         raise LLMError("Please enter your own API key or token. This demo never uses a stored key.")
-    return LLMClient(provider, api_key=api_key)
+    return LLMClient(provider, model=model, api_key=key)
 
 
 def format_report(selection, ctx) -> str:
@@ -70,15 +102,15 @@ def format_report(selection, ctx) -> str:
     return "\n".join(lines)
 
 
-def generate(url, provider_label, api_key, audience, company_name):
+def generate(url, provider_label, api_key, model, audience, company_name):
     """Run the whole pipeline and stream (status, brochure, report) to the UI."""
     brochure, report = "", ""
     try:
         url = normalize_url(url)
         provider = PROVIDER_LABELS[provider_label]
-        client = make_client(provider, api_key)
+        client = make_client(provider, api_key, model)
 
-        yield "Reading the homepage...", brochure, report
+        yield f"Reading the homepage... (model: {client.model})", brochure, report
         home = fetch_page(url)
         if not home.ok:
             yield f"⚠️ Could not read the homepage. {home.error[:200]}", brochure, report
@@ -123,8 +155,12 @@ with gr.Blocks(title="AI Company Brochure Generator") as demo:
             )
             audience_box = gr.Dropdown(list(AUDIENCES), value="professional", label="Audience")
             company_box = gr.Textbox(label="Company name (optional)")
+            with gr.Accordion("Advanced: choose a model", open=False):
+                model_box = gr.Textbox(label="Model name (optional)")
+                gr.Markdown(MODEL_NOTE)
             button = gr.Button("Generate brochure", variant="primary")
             gr.Markdown(KEY_NOTE)
+            gr.Markdown(SPACES_MODELS_NOTE if ON_SPACES else LOCAL_MODELS_NOTE)
         with gr.Column(scale=2):
             status_box = gr.Markdown()
             brochure_box = gr.Markdown()
@@ -133,7 +169,7 @@ with gr.Blocks(title="AI Company Brochure Generator") as demo:
 
     button.click(
         generate,
-        inputs=[url_box, provider_box, key_box, audience_box, company_box],
+        inputs=[url_box, provider_box, key_box, model_box, audience_box, company_box],
         outputs=[status_box, brochure_box, report_box],
     )
 
