@@ -5,3 +5,4 @@ __pycache__/
 *.pyc
 .claude/settings.local.json
 examples/*_context.md
+colab_bundle.zip
