@@ -1,16 +1,10 @@
-"""One small client for all LLM providers used in this project.
 
-OpenAI, Ollama and Hugging Face Inference Providers all accept the OpenAI chat
-format, so I use the openai library for all three and only change the base
-URL, the key and the model. API keys are passed in by the caller (the web app)
-or read from environment variables. This module never loads .env by itself.
-"""
 
 import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from openai import OpenAI, OpenAIError
+from openai import APIConnectionError, APIStatusError, OpenAI, OpenAIError
 
 
 @dataclass(frozen=True)
@@ -32,9 +26,30 @@ PROVIDERS = {
     ),
 }
 
+# Clear messages for the HTTP errors a visitor is most likely to see.
+FRIENDLY_STATUS_MESSAGES = {
+    401: "The API key or token was rejected. Please check that it is correct.",
+    402: "The account has no credits left for this provider. Add credits, or choose another provider.",
+    403: "This key has no access to the model. For Hugging Face, accept the model licence and check the token permissions.",
+    404: "The model was not found. Please check the model name.",
+    429: "Too many requests, or the quota is used up. Please wait a moment and try again.",
+}
+
 
 class LLMError(Exception):
     """A model call failed. The message is safe to show to users."""
+
+
+def _friendly_error(provider: str, error: OpenAIError) -> str:
+    """Turn a library error into a short message a visitor can act on."""
+    if isinstance(error, APIStatusError):
+        message = FRIENDLY_STATUS_MESSAGES.get(error.status_code)
+        if message:
+            return f"{provider}: {message} (HTTP {error.status_code})"
+    if isinstance(error, APIConnectionError):
+        hint = " Is Ollama running?" if provider == "ollama" else ""
+        return f"Could not connect to {provider}.{hint}"
+    return f"The {provider} call failed: {error}"
 
 
 class LLMClient:
@@ -83,7 +98,7 @@ class LLMClient:
                 model=self.model, messages=messages, **self._options(json_mode, temperature)
             )
         except OpenAIError as e:
-            raise LLMError(f"The {self.provider} call failed: {e}") from e
+            raise LLMError(_friendly_error(self.provider, e)) from e
 
         self.last_usage = response.usage
         return response.choices[0].message.content or ""
@@ -99,4 +114,4 @@ class LLMClient:
                 if chunk.choices and chunk.choices[0].delta.content:
                     yield chunk.choices[0].delta.content
         except OpenAIError as e:
-            raise LLMError(f"The {self.provider} call failed: {e}") from e
+            raise LLMError(_friendly_error(self.provider, e)) from e

@@ -4,6 +4,7 @@ context and generate the Markdown brochure.
 So far this file contains link selection and context building.
 """
 
+import ipaddress
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -354,3 +355,39 @@ def stream_brochure(context: BrochureContext, client, company_name: str,
     """Generate the brochure and yield it piece by piece."""
     messages = build_brochure_messages(company_name, context.text, audience)
     yield from client.stream(messages)
+
+
+# ---------------------------------------------------------------------------
+# Input checks for the web app
+# ---------------------------------------------------------------------------
+
+def _is_private_host(host: str) -> bool:
+    """True for localhost and for IP addresses in private or reserved ranges."""
+    if host == "localhost" or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False  # a normal domain name
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+
+
+def normalize_url(raw: str) -> str:
+    """Clean the address a user typed, and refuse addresses the app should not visit.
+
+    This blocks localhost and private IP addresses, so a visitor cannot make the
+    server read pages from its own network (SSRF). It does not catch a domain
+    name that points to a private address; that would need a DNS check.
+    """
+    url = (raw or "").strip()
+    if not url:
+        raise ValueError("Please enter a website address.")
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+
+    host = urlparse(url).hostname or ""
+    if "." not in host or " " in host:
+        raise ValueError("That does not look like a website address.")
+    if _is_private_host(host):
+        raise ValueError("Local and private network addresses are not allowed.")
+    return url

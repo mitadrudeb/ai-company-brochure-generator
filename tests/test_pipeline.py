@@ -13,6 +13,7 @@ from brochure import pipeline
 from brochure.llm_client import LLMError
 from brochure.pipeline import (
     keyword_select,
+    normalize_url,
     parse_link_selection,
     prepare_candidates,
     select_links,
@@ -156,3 +157,23 @@ def test_select_links_tops_up_when_the_model_chooses_too_few():
     result = select_links(make_page(CANDIDATES), FakeLLMClient(answers=[one_link]))
     assert result.method == "llm+keywords"
     assert result.links == [CAREERS, ABOUT, PRODUCTS]
+
+
+# ---------- input checks ----------
+
+@pytest.mark.parametrize("raw, expected", [
+    ("example.com", "https://example.com"),
+    ("  https://www.acme.com/about  ", "https://www.acme.com/about"),
+    ("http://acme.com", "http://acme.com"),
+])
+def test_normalize_url_adds_https_and_strips_spaces(raw, expected):
+    assert normalize_url(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [
+    "", "   ", "not a url", "http://localhost:8000",
+    "http://127.0.0.1", "http://192.168.1.10/admin", "ftp://acme.com",
+])
+def test_normalize_url_rejects_bad_or_private_addresses(raw):
+    with pytest.raises(ValueError):
+        normalize_url(raw)

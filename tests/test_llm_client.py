@@ -5,7 +5,8 @@ internet, no API key and no running Ollama.
 """
 
 from types import SimpleNamespace
-
+import httpx
+from openai import APIConnectionError, APIStatusError
 import pytest
 from openai import OpenAIError
 
@@ -138,3 +139,23 @@ def test_stream_turns_provider_errors_into_llmerror():
     client = make_client(raise_error)
     with pytest.raises(LLMError, match="boom"):
         list(client.stream(MESSAGES))
+
+
+def test_payment_error_gets_a_friendly_message():
+    def create(**kwargs):
+        request = httpx.Request("POST", "https://example.com")
+        raise APIStatusError("error", response=httpx.Response(402, request=request), body=None)
+
+    client = make_client(create)
+    with pytest.raises(LLMError, match="no credits"):
+        client.chat(MESSAGES)
+
+
+def test_connection_error_mentions_ollama():
+    def create(**kwargs):
+        raise APIConnectionError(request=httpx.Request("POST", "http://localhost"))
+
+    client = LLMClient("ollama", model="m")
+    client._client = fake_openai(create)
+    with pytest.raises(LLMError, match="Is Ollama running"):
+        client.chat(MESSAGES)
