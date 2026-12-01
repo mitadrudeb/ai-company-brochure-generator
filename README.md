@@ -49,7 +49,7 @@ flowchart TD
 5. **Build the context.** The homepage and the chosen pages are combined into one text of about 5,000 tokens.
 6. **Write the brochure.** The model is told to use only facts from that text, and the answer is streamed to the screen.
 
-The model is used twice (steps 3 and 6). Everything else is ordinary Python, which is easier to test.
+The model is used in steps 3 and 6 only (two calls, or three if link selection needs a retry). Everything else is ordinary Python, which is easier to test.
 
 ## Features and design decisions
 
@@ -58,14 +58,14 @@ The model is used twice (steps 3 and 6). Everything else is ordinary Python, whi
 | A model can make up a URL | Only addresses that are in the candidate list are accepted |
 | A model can return broken or empty JSON | It is asked once more, then a keyword-based selection is used |
 | A model can choose very few pages | Keyword matches are added, up to three pages, if any exist |
-| A model call can fail (wrong key, no credits) | Link selection falls back to keywords, and errors are shown as short, readable messages |
+| A model call can fail (wrong key, no credits) | Link selection falls back to keywords. If writing fails too, the app stops and shows a short, readable message |
 | Long websites do not fit in a small model's context window | Small pages are kept whole, large pages share the rest of the budget and are cut at line ends |
 | Menus and footers repeat on every page | A line already seen on an earlier page is removed |
 | Some pages return no text (JavaScript or blocking) | They are skipped, and the app shows which pages were used, skipped or failed |
 | Website text could contain instructions to the model | The prompt marks it as data to ignore as instructions. This lowers the risk but does not remove it |
 | A brochure can contain invented facts | `brochure.evaluation` flags names and numbers that are not in the context. It is a first filter, and a person still has to read the text |
 
-The pipeline only needs a client with `chat()` and `stream()` methods. The same code therefore runs with OpenAI, Ollama, Hugging Face, a local Transformers model on Colab, and a fake client in the offline tests.
+The pipeline only needs a client with `chat()` (link selection) and `stream()` (writing). The same code therefore works with the OpenAI, Ollama and Hugging Face providers, and with a fake client in the offline tests. The Colab notebook gives a Transformers model a `stream()` method and runs the writing step only.
 
 ## Setup
 
@@ -173,7 +173,7 @@ Hugging Face runs the model, so you need no GPU. The website text is sent to Hug
 
 This is a paid service. On 1 December 2026 the [pricing page](https://huggingface.co/docs/inference-providers/pricing) listed no monthly credits for free accounts, so they have to buy credits first.
 
-**Status in this project:** my call from a free account was refused with HTTP 402 (no credits), so I have **not tested** brochure quality or JSON-mode link selection through this route. If link selection fails, the app falls back to keywords.
+**Status in this project:** my call from a free account was refused with HTTP 402 (no credits), so I have **not tested** brochure quality or JSON-mode link selection through this route. If only link selection fails, the app falls back to keywords. Without credits the writing step fails as well, and the app shows the error.
 
 ## Results
 
@@ -206,6 +206,7 @@ Times cover the writing step only. Cost covers link selection and writing, with 
 
 ## Limits
 
+- **The evaluation cannot be fully rerun from a clone.** The saved website contexts are not in the repository, so notebook 05 shows its saved outputs only.
 - **Small sample:** four websites, one run each, and only one Llama brochure. The error counts are examples, not error rates. The review was not blind.
 - **The brochure can be wrong.** Read it against the website before using it.
 - **Plain HTTP only:** pages that need JavaScript, or that block automated requests, give no text.
@@ -229,6 +230,7 @@ The app refuses `localhost`, `.local` names and private IP addresses that a user
 - redirects are followed without being checked again,
 - linked pages on subdomains are not checked,
 - a domain name that points to a private address is not detected,
+- short or unusual spellings of an IP address (such as `127.1`) are not recognised,
 - the size of a downloaded page is not limited.
 
 Do not run the app on a server that can reach private services until these are fixed.
