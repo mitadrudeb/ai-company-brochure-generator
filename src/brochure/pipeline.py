@@ -21,6 +21,7 @@ from brochure.scraper import Link, Page, fetch_page
 MAX_CANDIDATE_LINKS = 40  # how many links the LLM may see
 MAX_SELECTED_LINKS = 5    # how many pages we will fetch in total
 MIN_SELECTED_LINKS = 3    # if the model chooses fewer, keyword matches are added
+MAX_URL_CHARS = 300       # 40 very long addresses would not fit a small model's context
 MAX_LLM_ATTEMPTS = 2      # a small model sometimes gives an unusable answer; one retry is cheap
 
 # Words that suggest a useful page. Earlier groups matter more for a brochure.
@@ -84,6 +85,7 @@ def prepare_candidates(page: Page) -> list[Link]:
     links = [
         link for link in page.links
         if _normalize(link.url) != home and not _is_promotion_or_button(link)
+        and len(link.url) <= MAX_URL_CHARS
     ]
 
     likely = [link for link in links if _keyword_rank(link) is not None]
@@ -195,7 +197,8 @@ def select_links(page: Page, client) -> LinkSelection:
 # ---------------------------------------------------------------------------
 
 CONTEXT_TOKEN_BUDGET = 5000  # page text that fits an 8k local model with room for prompt and answer
-PAGE_HEADER_TOKENS = 30      # rough cost of the "## Page: ..." header for each page
+PAGE_HEADER_TOKENS = 30      # reserved for the "## Page: ..." header of each page, more if it is longer
+MAX_TITLE_CHARS = 200        # a longer title would eat the budget for the text
 MIN_LINE_CHARS = 3  # shorter lines ("01", "us") are slider labels or menu codes, not content
 
 @lru_cache(maxsize=1)
@@ -205,7 +208,9 @@ def _encoding():
 
 def count_tokens(text: str) -> int:
     """Estimate the number of tokens. Exact for recent OpenAI models, only close for Llama."""
-    return len(_encoding().encode(text))
+    # By default tiktoken raises an error for text like "<|endoftext|>". A website
+    # may contain it, so it is counted as normal text.
+    return len(_encoding().encode(text, disallowed_special=()))
 
 
 @dataclass
@@ -278,15 +283,43 @@ def _allocate(sizes: list[int], budget: int) -> list[int]:
 
 def _fit_lines(lines: list[str], max_tokens: int,
                count: Callable[[str], int]) -> tuple[list[str], int]:
-    """Keep whole lines from the start until the token allowance is used."""
+    """Keep whole lines from the start until the token allowance is used.
+
+    A line that is too long even for an empty page is skipped. If nothing else
+    is left, the first line is cut instead.
+    """
     kept, used = [], 0
     for line in lines:
         cost = count(line) + 1  # +1 for the line break
+        if cost > max_tokens:
+            continue
         if used + cost > max_tokens:
             break
         kept.append(line)
         used += cost
+
+    if not kept and lines:
+        text = _cut_to_fit(lines[0], max_tokens - 1, count)
+        if text:
+            return [text], count(text) + 1
     return kept, used
+
+
+def _cut_to_fit(text: str, max_tokens: int, count: Callable[[str], int]) -> str:
+    """The longest start of the text that fits. Halves the search range in each step."""
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if count(text[:middle]) <= max_tokens:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low].strip()
+
+
+def _page_header(page: Page) -> str:
+    """The lines above a page's text, with limited length."""
+    return f"## Page: {page.title[:MAX_TITLE_CHARS]}\nURL: {page.url[:MAX_URL_CHARS]}\n\n"
 
 
 def build_context(
@@ -301,11 +334,13 @@ def build_context(
     line_lists = remove_repeated_lines(all_pages)
     sizes = [sum(count(line) + 1 for line in lines) for lines in line_lists]
 
-    text_budget = max(budget - PAGE_HEADER_TOKENS * len(all_pages), 0)
+    headers = [_page_header(page) for page in all_pages]
+    header_cost = sum(max(PAGE_HEADER_TOKENS, count(header) + 1) for header in headers)
+    text_budget = max(budget - header_cost, 0)
     allowances = _allocate(sizes, text_budget)
 
     sections, report, skipped = [], [], []
-    for page, lines, size, allowance in zip(all_pages, line_lists, sizes, allowances):
+    for page, header, lines, size, allowance in zip(all_pages, headers, line_lists, sizes, allowances):
         if not page.text.strip():
             skipped.append((page.url, "Empty page (probably built with JavaScript, or blocked)"))
             continue
@@ -316,7 +351,7 @@ def build_context(
         if not kept:
             skipped.append((page.url, "No token budget left"))
             continue
-        sections.append(f"## Page: {page.title}\nURL: {page.url}\n\n" + "\n".join(kept))
+        sections.append(header + "\n".join(kept))
         report.append(PageInContext(page.url, page.title, used, truncated=used < size))
 
     text = "\n\n".join(sections)

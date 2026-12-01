@@ -51,6 +51,11 @@ def test_prepare_candidates_keeps_likely_links_when_capping(monkeypatch):
     assert result[0] == ABOUT  # the About link at the very end survives the cut
 
 
+def test_prepare_candidates_drops_extremely_long_addresses():
+    long = Link("About", HOME + "about?" + "x" * 5000)
+    assert prepare_candidates(make_page([long, ABOUT])) == [ABOUT]
+
+
 # ---------- keyword fallback ----------
 
 def test_keyword_select_orders_by_group():

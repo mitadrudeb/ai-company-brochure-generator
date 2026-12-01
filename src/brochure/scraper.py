@@ -103,12 +103,14 @@ def clean_links(base_url: str, raw_links: list[tuple[str, str]]) -> list[Link]:
         if not href or href.startswith(SKIP_PREFIXES):
             continue
 
-        full_url, _fragment = urldefrag(urljoin(base_url, href))
-        full_url = _strip_tracking(full_url)
-
-        if not full_url.startswith(("http://", "https://")):
-            continue
-        if not _same_site(full_url, base_url):
+        try:
+            full_url, _fragment = urldefrag(urljoin(base_url, href))
+            full_url = _strip_tracking(full_url)
+            if not full_url.startswith(("http://", "https://")):
+                continue
+            if not _same_site(full_url, base_url):
+                continue
+        except ValueError:  # one malformed link ("http://[bad") must not lose the whole page
             continue
         if urlparse(full_url).path.lower().endswith(SKIP_EXTENSIONS):
             continue

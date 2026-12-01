@@ -317,6 +317,12 @@ def test_broken_download_is_reported(web):
 
 # ---------- links ----------
 
+@pytest.mark.parametrize("bad", ["http://[bad", "//[bad/x", "https://a.com]/"])
+def test_a_malformed_link_does_not_lose_the_page(bad):
+    page = parse_html(f'<a href="{bad}">x</a><a href="/about">About</a>', BASE_URL)
+    assert "https://www.acme-tools.com/about" in page.link_urls
+
+
 def test_tracking_parameters_are_removed_and_duplicates_merged():
     links = scraper.clean_links(
         BASE_URL,
