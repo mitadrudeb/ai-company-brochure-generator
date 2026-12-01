@@ -5,12 +5,13 @@ description = "Turns a company website into a professional brochure using open-s
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "requests",
-    "beautifulsoup4",
-    "openai",
-    "python-dotenv",
-    "tiktoken",
-    "gradio",
+    "requests>=2.32,<3",
+    "urllib3>=2.5,<3",
+    "beautifulsoup4>=4.12,<5",
+    "openai>=3.57,<4",
+    "python-dotenv>=1.0,<2",
+    "tiktoken>=0.12,<1",
+    "gradio>=5.50,<7",
 ]
 
 [project.optional-dependencies]
