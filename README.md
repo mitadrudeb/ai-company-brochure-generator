@@ -216,7 +216,7 @@ Times cover the writing step only. Cost covers link selection and writing, with 
 
 **Keys**
 - `.env` is ignored by Git. Never commit keys.
-- A key entered in the app is used for that request. The app's code does not store or log it.
+- A key entered in the app is used for that request. The app's code does not store or log it, and it is not sent to Ollama.
 - On Hugging Face Spaces the app requires the visitor's own key and does not use a stored one. When you run it locally, an empty field uses `.env`.
 
 **Your data**
@@ -236,7 +236,8 @@ Known gaps:
 - **No limit per visitor:** the app does not limit how many requests one visitor makes.
 
 **Untrusted website text**
-- The prompt tells the model to treat website text as data. This does not fully prevent prompt injection, so treat links and claims in a brochure with care.
+- The prompt tells the model to treat website text as data, and a page cannot close its own data block. This does not fully prevent prompt injection, so treat links and claims in a brochure with care.
+- Images in the output become plain links and HTML is shown as text, so a website cannot make the browser load something through a brochure, a page title or an error message.
 
 ## Tests and project structure
 
@@ -244,7 +245,7 @@ Known gaps:
 pytest -q
 ```
 
-The tests run offline: no network, no API keys and no model downloads.
+The tests need no API keys and no model downloads. They do not read `.env`. They run offline once `tiktoken` has downloaded its vocabulary file, which happens the first time tokens are counted.
 
 ```
 app.py                  Gradio app
@@ -255,6 +256,7 @@ src/brochure/
   prompts.py            link selection and brochure prompts
   pipeline.py           link selection, context building, streaming, URL check
   evaluation.py         heuristic brochure checks
+  display.py            makes text safe to show in the browser
 notebooks/              work log and evaluation (00-05)
 tests/                  pytest tests with fixtures and a fake client
 examples/               sample brochures and result files
