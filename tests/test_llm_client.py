@@ -4,11 +4,12 @@ The openai library is replaced by small fake objects, so these tests need no
 internet, no API key and no running Ollama.
 """
 
+import json
 from types import SimpleNamespace
+
 import httpx
-from openai import APIConnectionError, APIStatusError
 import pytest
-from openai import OpenAIError
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAIError
 
 from brochure.llm_client import LLMClient, LLMError
 
@@ -159,3 +160,110 @@ def test_connection_error_mentions_ollama():
     client._client = fake_openai(create)
     with pytest.raises(LLMError, match="Is Ollama running"):
         client.chat(MESSAGES)
+
+
+# ---------- unusual answers and broken connections ----------
+
+@pytest.mark.parametrize("answer", [
+    SimpleNamespace(choices=[], usage=None),
+    SimpleNamespace(choices=None, usage=None),
+    "<html>login page</html>",
+])
+def test_unusable_chat_answer_becomes_llmerror(answer):
+    client = make_client(lambda **kwargs: answer)
+    with pytest.raises(LLMError, match="unusable answer"):
+        client.chat(MESSAGES)
+
+
+@pytest.mark.parametrize("error", [json.JSONDecodeError("bad", "{", 1), httpx.RemoteProtocolError("x")])
+def test_library_errors_become_llmerror(error):
+    def create(**kwargs):
+        raise error
+
+    client = make_client(create)
+    with pytest.raises(LLMError):
+        client.chat(MESSAGES)
+    with pytest.raises(LLMError):
+        list(client.stream(MESSAGES))
+
+
+def broken_stream(error):
+    yield chunk("Hel")
+    raise error
+
+
+def connection_error():
+    return APIConnectionError(request=httpx.Request("POST", "https://example.com"))
+
+
+@pytest.mark.parametrize("error", [connection_error(), httpx.ReadError("x"),
+                                   json.JSONDecodeError("bad", "{", 1)])
+def test_stream_that_breaks_keeps_the_text_and_says_so(error):
+    client = make_client(lambda **kwargs: broken_stream(error))
+    received = []
+    with pytest.raises(LLMError, match="broke off"):
+        for piece in client.stream(MESSAGES):
+            received.append(piece)
+    assert received == ["Hel"]
+
+
+def test_connection_error_before_any_text_keeps_its_message():
+    def create(**kwargs):
+        raise connection_error()
+
+    with pytest.raises(LLMError, match="Could not connect"):
+        list(make_client(create).stream(MESSAGES))
+
+
+def test_timeout_has_its_own_message():
+    def create(**kwargs):
+        raise APITimeoutError(request=httpx.Request("POST", "https://example.com"))
+
+    with pytest.raises(LLMError, match="in time"):
+        make_client(create).chat(MESSAGES)
+
+
+def test_error_in_the_calling_code_is_not_hidden():
+    stream = make_client(lambda **kwargs: iter([chunk("a"), chunk("b")])).stream(MESSAGES)
+    next(stream)
+    with pytest.raises(KeyError):
+        stream.throw(KeyError("bug in the caller"))
+
+
+# ---------- why the answer ended ----------
+
+def ending(reason):
+    return SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=None),
+                                                    finish_reason=reason)])
+
+
+@pytest.mark.parametrize("reason, cut", [("length", True), ("stop", False)])
+def test_stream_reports_whether_the_answer_was_cut(reason, cut):
+    client = make_client(lambda **kwargs: iter([chunk("a"), ending(reason)]))
+    list(client.stream(MESSAGES))
+    assert client.answer_was_cut is cut
+
+
+def test_cut_mark_is_reset_for_the_next_answer():
+    answers = [iter([chunk("a"), ending("length")]), iter([chunk("b")])]
+    client = make_client(lambda **kwargs: answers.pop(0))
+    list(client.stream(MESSAGES))
+    list(client.stream(MESSAGES))
+    assert client.answer_was_cut is False
+
+
+# ---------- keys ----------
+
+@pytest.mark.parametrize("key", ["ключ", "a​b", "a\nb", "a b", "​"])
+@pytest.mark.parametrize("provider", ["openai", "hf"])
+def test_key_with_impossible_characters_is_refused(provider, key):
+    with pytest.raises(LLMError, match="characters") as error:
+        LLMClient(provider, model="m", api_key=key)
+    assert key not in str(error.value)
+
+
+@pytest.mark.parametrize("key", ["sk-key-for-openai", "ключ"])
+def test_a_key_is_never_sent_to_ollama(monkeypatch, key):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-from-env")
+    client = LLMClient("ollama", model="m", api_key=key)
+    assert client._client.api_key == "not-needed"

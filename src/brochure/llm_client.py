@@ -4,7 +4,8 @@ import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 
-from openai import APIConnectionError, APIStatusError, OpenAI, OpenAIError
+import httpx
+from openai import APIConnectionError, APIStatusError, APITimeoutError, OpenAI, OpenAIError
 
 
 @dataclass(frozen=True)
@@ -36,19 +37,28 @@ FRIENDLY_STATUS_MESSAGES = {
 }
 
 
+# What a strange answer can raise: no choices, broken JSON, or an HTML page instead of JSON.
+BAD_ANSWER_ERRORS = (AttributeError, IndexError, TypeError, ValueError)
+CALL_ERRORS = (OpenAIError, httpx.HTTPError, *BAD_ANSWER_ERRORS)
+
+
 class LLMError(Exception):
     """A model call failed. The message is safe to show to users."""
 
 
-def _friendly_error(provider: str, error: OpenAIError) -> str:
+def _friendly_error(provider: str, error: Exception) -> str:
     """Turn a library error into a short message a visitor can act on."""
     if isinstance(error, APIStatusError):
         message = FRIENDLY_STATUS_MESSAGES.get(error.status_code)
         if message:
             return f"{provider}: {message} (HTTP {error.status_code})"
-    if isinstance(error, APIConnectionError):
+    if isinstance(error, APITimeoutError):  # a kind of APIConnectionError, so it comes first
+        return f"{provider} did not answer in time. Please try again."
+    if isinstance(error, (APIConnectionError, httpx.HTTPError)):
         hint = " Is Ollama running?" if provider == "ollama" else ""
         return f"Could not connect to {provider}.{hint}"
+    if isinstance(error, BAD_ANSWER_ERRORS):
+        return f"{provider} gave an unusable answer. Please check the model name and the server address."
     return f"The {provider} call failed: {error}"
 
 
@@ -65,7 +75,11 @@ class LLMClient:
         if not self.model:
             raise LLMError(f"No model set for {provider}. Pass model=... or set {config.model_env}.")
 
-        key = api_key or (os.getenv(config.key_env) if config.key_env else None)
+        # A provider without a key setting (Ollama) gets no key at all, so a key typed
+        # for another provider is never sent to it.
+        key = (api_key or os.getenv(config.key_env)) if config.key_env else None
+        if key and not (key.isascii() and key.isprintable() and " " not in key):
+            raise LLMError("The API key or token contains characters that keys never have. Please copy it again.")
         if config.key_env and not key:
             raise LLMError(f"No API key for {provider}. Enter your own key or set {config.key_env}.")
 
@@ -79,6 +93,7 @@ class LLMClient:
             timeout=config.timeout, max_retries=2,
         )
         self.last_usage = None
+        self.answer_was_cut = False  # True if the last streamed answer hit the length limit
 
     @staticmethod
     def _options(json_mode: bool, temperature: float | None) -> dict:
@@ -97,21 +112,38 @@ class LLMClient:
             response = self._client.chat.completions.create(
                 model=self.model, messages=messages, **self._options(json_mode, temperature)
             )
-        except OpenAIError as e:
+            self.last_usage = response.usage
+            return response.choices[0].message.content or ""
+        except CALL_ERRORS as e:
             raise LLMError(_friendly_error(self.provider, e)) from e
-
-        self.last_usage = response.usage
-        return response.choices[0].message.content or ""
 
     def stream(self, messages: list[dict], *, temperature: float | None = None) -> Iterator[str]:
         """Send messages and yield the answer piece by piece as it arrives."""
+        self.answer_was_cut = False
+        started = False
         try:
-            chunks = self._client.chat.completions.create(
+            chunks = iter(self._client.chat.completions.create(
                 model=self.model, messages=messages, stream=True,
                 **self._options(False, temperature),
-            )
-            for chunk in chunks:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
-        except OpenAIError as e:
+            ))
+        except CALL_ERRORS as e:
             raise LLMError(_friendly_error(self.provider, e)) from e
+
+        while True:
+            # The yield stays outside the try block, so an error in the calling
+            # code is not reported as a problem with the provider.
+            try:
+                chunk = next(chunks, None)
+                if chunk is None:
+                    return
+                choice = chunk.choices[0] if chunk.choices else None
+                text = choice.delta.content if choice else None
+                if getattr(choice, "finish_reason", None) == "length":
+                    self.answer_was_cut = True
+            except CALL_ERRORS as e:
+                if started:
+                    raise LLMError(f"The answer from {self.provider} broke off. The text so far is incomplete.") from e
+                raise LLMError(_friendly_error(self.provider, e)) from e
+            if text:
+                started = True
+                yield text

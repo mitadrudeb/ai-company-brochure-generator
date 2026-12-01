@@ -175,6 +175,11 @@ def test_normalize_url_adds_https_and_strips_spaces(raw, expected):
     assert normalize_url(raw) == expected
 
 
+@pytest.mark.parametrize("raw", ["HTTPS://acme.com", "Http://acme.com"])
+def test_normalize_url_accepts_capitals_in_the_scheme(raw):
+    assert normalize_url(raw) == raw
+
+
 @pytest.mark.parametrize("raw", [
     "", "   ", "not a url", "http://localhost:8000",
     "http://127.0.0.1", "http://192.168.1.10/admin", "ftp://acme.com",

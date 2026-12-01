@@ -417,7 +417,7 @@ def normalize_url(raw: str) -> str:
     url = (raw or "").strip()
     if not url:
         raise ValueError("Please enter a website address.")
-    if not url.startswith(("http://", "https://")):
+    if not url.lower().startswith(("http://", "https://")):
         url = "https://" + url
 
     host = urlparse(url).hostname or ""
