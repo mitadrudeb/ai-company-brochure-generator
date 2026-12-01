@@ -11,8 +11,6 @@ I built it to compare two ways of doing the same job with the same pipeline:
 - **Open-source models:** locally with Ollama, on a Colab GPU with Hugging Face Transformers, or hosted through Hugging Face Inference Providers.
 - **A frontier model:** through the OpenAI API.
 
-It is a portfolio project, started in week 1 of Ed Donner's AI Engineer Core Track.
-
 ### Sample output
 
 Start of a brochure written by the OpenAI approach from the public website of Blue Bottle Coffee. This project is not connected to the company, and the text is model output, not official company material.
