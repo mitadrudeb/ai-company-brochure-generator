@@ -264,4 +264,6 @@ ollama/Modelfile        llama3.2:3b with an 8k context window
 
 The project idea comes from week 1 of Ed Donner's AI Engineer Core Track.
 
+Claude was used to guide the project structure and the Markdown documentation.
+
 Released under the [MIT License](LICENSE). The license covers my code, not the content of the websites or the company names used in the samples.
