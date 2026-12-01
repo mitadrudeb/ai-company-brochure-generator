@@ -3,6 +3,7 @@
 __pycache__/
 .ipynb_checkpoints/
 *.pyc
-.claude/settings.local.json
+CLAUDE.md
+.claude/
 examples/*_context.md
 colab_bundle.zip
