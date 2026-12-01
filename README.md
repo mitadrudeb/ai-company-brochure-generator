@@ -245,7 +245,7 @@ Known gaps:
 pytest -q
 ```
 
-The tests need no API keys and no model downloads. They do not read `.env`. They run offline once `tiktoken` has downloaded its vocabulary file, which happens the first time tokens are counted.
+The tests run offline: no network, no API keys and no downloads. They do not read `.env`.
 
 ```
 app.py                  Gradio app
