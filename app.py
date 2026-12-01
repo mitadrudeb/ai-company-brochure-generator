@@ -12,6 +12,7 @@ import os
 import gradio as gr
 from dotenv import load_dotenv
 
+from brochure.display import safe_markdown
 from brochure.llm_client import LLMClient, LLMError
 from brochure.pipeline import (
     build_context,
@@ -102,12 +103,20 @@ def format_report(selection, ctx) -> str:
     return "\n".join(lines)
 
 
-def generate(url, provider_label, api_key, model, audience, company_name):
-    """Run the whole pipeline and stream (status, brochure, report) to the UI."""
+def generate(*inputs):
+    """What the button runs: every text is made safe before the browser shows it."""
+    for output in run_pipeline(*inputs):
+        yield tuple(safe_markdown(text) for text in output)
+
+
+def run_pipeline(url, provider_label, api_key, model, audience, company_name):
+    """Run the whole pipeline and stream (status, brochure, report)."""
     brochure, report = "", ""
     try:
         url = normalize_url(url)
-        provider = PROVIDER_LABELS[provider_label]
+        provider = PROVIDER_LABELS.get(provider_label)
+        if provider is None:
+            raise ValueError("This provider is not available here.")
         client = make_client(provider, api_key, model)
 
         yield f"Reading the homepage... (model: {client.model})", brochure, report
@@ -132,7 +141,11 @@ def generate(url, provider_label, api_key, model, audience, company_name):
             brochure += piece
             yield f"Writing the brochure for {name}...", brochure, report
 
-        yield "✅ Done.", brochure, report
+        if client.answer_was_cut:
+            yield ("⚠️ The answer was cut off at the model's length limit, "
+                   "so the brochure is incomplete."), brochure, report
+        else:
+            yield "✅ Done.", brochure, report
 
     except (ValueError, LLMError) as e:
         # Keep any brochure text that was already written, and show the problem.

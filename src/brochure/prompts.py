@@ -1,6 +1,8 @@
 """All prompts for the brochure generator in one place.
 """
 
+import re
+
 from brochure.scraper import Link
 
 LINK_SELECTION_SYSTEM_PROMPT = """\
@@ -86,11 +88,19 @@ AUDIENCES = {
 }
 
 
+# The tag that marks the website text, in any spelling a model might still understand.
+DATA_TAG = re.compile(r"<\s*/?\s*website_content[^<>]{0,50}>?", re.IGNORECASE)
+
+
 def build_brochure_messages(company_name: str, website_text: str,
                             audience: str = "professional") -> list[dict]:
     """Build the chat messages for writing the brochure."""
     if audience not in AUDIENCES:
         raise ValueError(f"Unknown audience '{audience}'. Choose one of: {', '.join(AUDIENCES)}")
+
+    # A page must not end its own data block. The replacement is not empty, because
+    # removing a tag could join the text around it into a new one.
+    website_text = DATA_TAG.sub("[tag removed]", website_text)
 
     user_prompt = (
         f"Company: {company_name}\n"
