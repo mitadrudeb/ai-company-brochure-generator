@@ -40,10 +40,10 @@ flowchart TD
     H --> I[Stream into the Gradio app]
 ```
 
-1. **Check the address.** Missing `https://` is added. Local and private network addresses typed by the user are refused.
+1. **Check the address.** Missing `https://` is added. Obvious local and private network addresses are refused at once.
 2. **Read the homepage.** `requests` and BeautifulSoup extract the title, the visible text and the links on the same site, including subdomains.
 3. **Choose links.** The model sees a cleaned list of at most 40 links and answers in JSON.
-4. **Fetch the pages.** At most five linked pages are downloaded.
+4. **Fetch the pages.** At most five linked pages are downloaded. Every address is checked before it is visited, also after a redirect (see [Security and privacy](#security-and-privacy)).
 5. **Build the context.** The homepage and the chosen pages are combined into one text of about 5,000 tokens.
 6. **Write the brochure.** The model is told to use only facts from that text, and the answer is streamed to the screen.
 
@@ -210,7 +210,7 @@ Times cover the writing step only. Cost covers link selection and writing, with 
 - **Plain HTTP only:** pages that need JavaScript, or that block automated requests, give no text.
 - **Token budget:** large websites are cut. The count uses `tiktoken`, which was about 3% below Qwen's own count in my runs.
 - **No `robots.txt` check.** Use the app only on sites where this kind of reading is acceptable.
-- **Package versions are not fixed.** I built the app with Gradio 5.50, and a fresh install may bring a newer major version.
+- **Package versions:** `pyproject.toml` sets a range for each direct dependency. The tests pass with the oldest (Python 3.10, Gradio 5.50) and the newest versions I tried (Python 3.12, Gradio 6.32), but there is no lock file.
 
 ## Security and privacy
 
@@ -222,16 +222,18 @@ Times cover the writing step only. Cost covers link selection and writing, with 
 **Your data**
 - With OpenAI or Inference Providers, the website text is sent to that service.
 
-**Fetching addresses (known gaps)**
+**Fetching addresses**
 
-The app refuses `localhost`, `.local` names and private IP addresses that a user types. This is **not complete protection** against server-side request forgery:
-- redirects are followed without being checked again,
-- linked pages on subdomains are not checked,
-- a domain name that points to a private address is not detected,
-- short or unusual spellings of an IP address (such as `127.1`) are not recognised,
-- the size of a downloaded page is not limited.
+A web app that downloads addresses chosen by visitors can be misused to read private services (server-side request forgery). Every download goes through the same check in `brochure.safety`, including linked pages and each redirect:
+- The host name is looked up, and **every** address behind it must be public. Unusual spellings such as `127.1` are therefore refused too.
+- Only `http` and `https` on ports 80 and 443 are allowed, without login data in the address.
+- One page may use at most 5 redirects, 10 MB and about 20 seconds.
+- Proxy settings from the environment are ignored, so the app does not work on a network that requires a proxy.
 
-Do not run the app on a server that can reach private services until these are fixed.
+Known gaps:
+- **DNS rebinding:** the name is looked up for the check and again for the download. A hostile DNS server could give a different answer the second time.
+- **Time limit:** it is checked between steps and while the page is read. A slow name lookup, or a server that sends its headers very slowly, can take longer.
+- **No limit per visitor:** the app does not limit how many requests one visitor makes.
 
 **Untrusted website text**
 - The prompt tells the model to treat website text as data. This does not fully prevent prompt injection, so treat links and claims in a brochure with care.
@@ -247,6 +249,7 @@ The tests run offline: no network, no API keys and no model downloads.
 ```
 app.py                  Gradio app
 src/brochure/
+  safety.py             refuses private network addresses
   scraper.py            download and parse pages
   llm_client.py         one client for OpenAI, Ollama and Hugging Face
   prompts.py            link selection and brochure prompts
