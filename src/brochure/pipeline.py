@@ -1,7 +1,5 @@
-"""The end-to-end flow: pick the relevant links, build a token-budgeted
-context and generate the Markdown brochure.
-
-So far this file contains link selection and context building.
+"""The end-to-end flow: check the address a user typed, pick the relevant links,
+build a token-budgeted context and generate the Markdown brochure.
 """
 
 import ipaddress
