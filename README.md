@@ -268,3 +268,12 @@ ollama/Modelfile        llama3.2:3b with an 8k context window
 Claude was used to guide the project structure and the Markdown documentation.
 
 Released under the [MIT License](LICENSE). The license covers my code, not the content of the websites or the company names used in the samples.
+
+---
+
+## Connect
+
+I am Mitadru Deb, a Data Analyst working with Python, SQL, Power BI and Generative AI. Feedback and questions are welcome.
+
+- LinkedIn: [linkedin.com/in/mitadrudeb](https://www.linkedin.com/in/mitadrudeb/)
+- GitHub: [github.com/mitadrudeb](https://github.com/mitadrudeb)
